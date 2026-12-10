@@ -21,6 +21,11 @@ pipeline {
         DOCKER_REGISTRY = ''  // Set to your registry if pushing (e.g., 'docker.io/username')
         IMAGE_TAG = "${BUILD_NUMBER}"
         COMPOSE_PROJECT_NAME = "quicknotes"
+        // Windows-specific paths (adjust if Python/Docker installed elsewhere)
+        PYTHON_EXE = ''
+        PIP_EXE = ''
+        NPM_EXE = ''
+        DOCKER_EXE = ''
     }
 
     // Options for pipeline behavior
@@ -57,7 +62,7 @@ pipeline {
                     steps {
                         dir('frontend') {
                             echo 'Installing frontend dependencies...'
-                            bat 'npm ci'
+                            bat 'npm install'
                         }
                     }
                 }
