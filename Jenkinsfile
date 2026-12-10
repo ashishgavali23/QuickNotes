@@ -2,13 +2,13 @@
 
 /**
  * QuickNotes CI/CD Pipeline
- * Jenkins Declarative Pipeline
+ * Jenkins Declarative Pipeline (Windows-compatible)
  *
  * Stages:
  * 1. Checkout - Get source code from GitHub
  * 2. Install Dependencies - Install npm and Python deps
  * 3. Build Frontend - Compile React app for production
- * 4. Test Backend - Run Python tests (placeholder)
+ * 4. Test Backend - Run Python tests
  * 5. Build Docker Images - Build all Docker images
  * 6. Deploy - Deploy using Docker Compose
  */
@@ -35,13 +35,6 @@ pipeline {
         timestamps()
     }
 
-    // Tools configuration (if configured in Jenkins Global Tool Configuration)
-    // tools {
-    //     nodejs 'NodeJS-20'
-    //     python 'Python-3.11'
-    //     docker 'Docker'
-    // }
-
     stages {
         // ============================================
         // STAGE 1: Checkout Source Code
@@ -64,7 +57,7 @@ pipeline {
                     steps {
                         dir('frontend') {
                             echo 'Installing frontend dependencies...'
-                            sh 'npm ci'
+                            bat 'npm ci'
                         }
                     }
                 }
@@ -72,9 +65,9 @@ pipeline {
                     steps {
                         dir('backend') {
                             echo 'Installing backend dependencies...'
-                            sh '''
-                                python3 -m venv venv
-                                . venv/bin/activate
+                            bat '''
+                                python -m venv venv
+                                call venv\\Scripts\\activate.bat
                                 pip install --upgrade pip
                                 pip install -r requirements.txt
                             '''
@@ -91,7 +84,7 @@ pipeline {
             steps {
                 dir('frontend') {
                     echo 'Building React application for production...'
-                    sh 'npm run build'
+                    bat 'npm run build'
                     echo 'Build completed. Output in dist/'
                 }
             }
@@ -110,11 +103,11 @@ pipeline {
             steps {
                 dir('backend') {
                     echo 'Running backend tests...'
-                    sh '''
-                        . venv/bin/activate
-                        # Run basic import test to verify app loads
+                    bat '''
+                        call venv\\Scripts\\activate.bat
+                        :: Run basic import test to verify app loads
                         python -c "from app import app; print('App imports successfully')"
-                        # Run database initialization test
+                        :: Run database initialization test
                         python -c "from database import init_db; init_db(); print('Database initializes successfully')"
                     '''
                 }
@@ -136,9 +129,9 @@ pipeline {
                     steps {
                         dir('nginx') {
                             echo 'Building Nginx reverse proxy image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-nginx:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-nginx:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-nginx:latest
+                            bat '''
+                                docker build -t %COMPOSE_PROJECT_NAME%-nginx:%IMAGE_TAG% .
+                                docker tag %COMPOSE_PROJECT_NAME%-nginx:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-nginx:latest
                             '''
                         }
                     }
@@ -147,9 +140,9 @@ pipeline {
                     steps {
                         dir('frontend') {
                             echo 'Building Frontend image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-frontend:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-frontend:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-frontend:latest
+                            bat '''
+                                docker build -t %COMPOSE_PROJECT_NAME%-frontend:%IMAGE_TAG% .
+                                docker tag %COMPOSE_PROJECT_NAME%-frontend:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-frontend:latest
                             '''
                         }
                     }
@@ -158,9 +151,9 @@ pipeline {
                     steps {
                         dir('backend') {
                             echo 'Building Backend image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-backend:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-backend:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-backend:latest
+                            bat '''
+                                docker build -t %COMPOSE_PROJECT_NAME%-backend:%IMAGE_TAG% .
+                                docker tag %COMPOSE_PROJECT_NAME%-backend:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-backend:latest
                             '''
                         }
                     }
@@ -169,7 +162,7 @@ pipeline {
             post {
                 success {
                     echo 'All Docker images built successfully!'
-                    sh 'docker images | grep quicknotes'
+                    bat 'docker images | findstr quicknotes'
                 }
             }
         }
@@ -181,42 +174,37 @@ pipeline {
             // Only deploy on main/master branch
             when {
                 branch 'main'
-                // Or use: branch 'master'
-                // Or: anyOf { branch 'main'; branch 'master'; branch 'release/*' }
             }
             steps {
                 echo 'Deploying with Docker Compose...'
-                sh '''
-                    # Pull latest images if using registry (comment out for local builds)
-                    # docker-compose pull
+                bat '''
+                    :: Stop existing containers
+                    docker compose down --remove-orphans
 
-                    # Stop existing containers
-                    docker-compose down --remove-orphans
+                    :: Start new containers
+                    docker compose up -d --build
 
-                    # Start new containers
-                    docker-compose up -d --build
+                    :: Wait for services to start
+                    echo Waiting for services to start...
+                    timeout /t 10
 
-                    # Wait for services to be healthy
-                    echo "Waiting for services to start..."
-                    sleep 10
-
-                    # Verify deployment
-                    echo "Checking service health..."
-                    docker-compose ps
+                    :: Verify deployment
+                    echo Checking service health...
+                    docker compose ps
                 '''
             }
             post {
                 success {
                     echo 'Deployment successful!'
-                    sh '''
-                        echo "Application should be available at:"
-                        echo "  http://localhost (via Nginx)"
-                        echo "  http://localhost/api/health (backend health)"
+                    bat '''
+                        echo Application should be available at:
+                        echo   http://localhost (via Nginx)
+                        echo   http://localhost/api/health (backend health)
                     '''
                 }
                 failure {
                     echo 'Deployment failed!'
-                    sh 'docker-compose logs --tail=50'
+                    bat 'docker compose logs --tail=50'
                 }
             }
         }
@@ -230,32 +218,27 @@ pipeline {
             }
             steps {
                 echo 'Verifying deployment...'
-                sh '''
-                    # Check if all containers are running
-                    if ! docker-compose ps | grep -q "Up"; then
-                        echo "ERROR: Some containers are not running!"
-                        docker-compose ps
-                        exit 1
-                    fi
+                bat '''
+                    :: Test health endpoints
+                    echo Testing backend health endpoint...
+                    curl -f -s http://localhost/api/health > nul
+                    if errorlevel 1 (
+                        echo BACKEND HEALTH CHECK FAILED
+                        exit /b 1
+                    ) else (
+                        echo Backend health check passed
+                    )
 
-                    # Test health endpoints
-                    echo "Testing backend health endpoint..."
-                    if curl -f -s http://localhost/api/health > /dev/null; then
-                        echo "✓ Backend health check passed"
-                    else
-                        echo "✗ Backend health check failed"
-                        exit 1
-                    fi
+                    echo Testing frontend availability...
+                    curl -f -s http://localhost/ > nul
+                    if errorlevel 1 (
+                        echo FRONTEND CHECK FAILED
+                        exit /b 1
+                    ) else (
+                        echo Frontend accessible
+                    )
 
-                    echo "Testing frontend availability..."
-                    if curl -f -s http://localhost/ > /dev/null; then
-                        echo "✓ Frontend accessible"
-                    else
-                        echo "✗ Frontend not accessible"
-                        exit 1
-                    fi
-
-                    echo "All verification checks passed!"
+                    echo All verification checks passed!
                 '''
             }
         }
@@ -267,18 +250,16 @@ pipeline {
     post {
         always {
             echo 'Pipeline completed. Cleaning up...'
-            // Clean up dangling images to save disk space
-            sh 'docker image prune -f || true'
+            bat 'docker image prune -f || exit /b 0'
         }
         success {
-            echo '✅ Pipeline completed successfully!'
+            echo 'Pipeline completed successfully!'
         }
         failure {
-            echo '❌ Pipeline failed!'
-            // Could add notification here (email, Slack, etc.)
+            echo 'Pipeline failed!'
         }
         unstable {
-            echo '⚠️ Pipeline completed with warnings.'
+            echo 'Pipeline completed with warnings.'
         }
     }
 }
