@@ -3,12 +3,8 @@
 
 FROM nginx:alpine-slim
 
-# Copy custom nginx configuration
+# Copy custom nginx configuration (replaces default)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-# Create non-root user (nginx user already exists in alpine-slim)
-# Remove default config
-RUN rm -f /etc/nginx/conf.d/default.conf
 
 # Expose port 80
 EXPOSE 80

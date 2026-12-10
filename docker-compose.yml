@@ -1,5 +1,3 @@
-version: '3.8'
-
 # QuickNotes Docker Compose Configuration
 # Orchestrates all services: Nginx (reverse proxy), Frontend, Backend, and Database
 

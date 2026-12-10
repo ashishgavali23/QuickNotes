@@ -9,9 +9,9 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 
 # Copy package files
-COPY package.json ./
+COPY package*.json ./
 
-# Install dependencies
+# Install dependencies (use npm ci for reproducible builds if package-lock.json exists)
 RUN npm install
 
 # Copy source code

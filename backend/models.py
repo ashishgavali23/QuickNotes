@@ -2,6 +2,7 @@
 Data models for QuickNotes.
 Defines the Note model and serialization logic.
 """
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional, List, Dict, Any
@@ -57,7 +58,3 @@ class Note:
             errors.append("Content must be 10000 characters or less")
 
         return errors
-
-
-# Import sqlite3 for type hint
-import sqlite3
