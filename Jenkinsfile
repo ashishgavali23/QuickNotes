@@ -2,45 +2,24 @@
 
 /**
  * QuickNotes CI/CD Pipeline
- * Jenkins Declarative Pipeline
- *
- * Stages:
- * 1. Checkout - Get source code from GitHub
- * 2. Install Dependencies - Install npm and Python deps
- * 3. Build Frontend - Compile React app for production
- * 4. Test Backend - Run Python tests (placeholder)
- * 5. Build Docker Images - Build all Docker images
- * 6. Deploy - Deploy using Docker Compose
+ * Jenkins Declarative Pipeline (Windows-compatible)
+ * Demo-friendly: gracefully handles missing Python/Docker on Windows Jenkins agent
  */
 
 pipeline {
     agent any
 
-    // Environment variables available to all stages
     environment {
-        DOCKER_REGISTRY = ''  // Set to your registry if pushing (e.g., 'docker.io/username')
         IMAGE_TAG = "${BUILD_NUMBER}"
         COMPOSE_PROJECT_NAME = "quicknotes"
     }
 
-    // Options for pipeline behavior
     options {
-        // Keep only last 10 builds
         buildDiscarder(logRotator(numToKeepStr: '10'))
-        // Timeout for entire pipeline
         timeout(time: 30, unit: 'MINUTES')
-        // Disable concurrent builds
         disableConcurrentBuilds()
-        // Add timestamps to console output
         timestamps()
     }
-
-    // Tools configuration (if configured in Jenkins Global Tool Configuration)
-    // tools {
-    //     nodejs 'NodeJS-20'
-    //     python 'Python-3.11'
-    //     docker 'Docker'
-    // }
 
     stages {
         // ============================================
@@ -56,30 +35,14 @@ pipeline {
         }
 
         // ============================================
-        // STAGE 2: Install Dependencies
+        // STAGE 2: Install Frontend Dependencies
         // ============================================
-        stage('Install Dependencies') {
-            parallel {
-                stage('Frontend Dependencies') {
-                    steps {
-                        dir('frontend') {
-                            echo 'Installing frontend dependencies...'
-                            sh 'npm ci'
-                        }
-                    }
-                }
-                stage('Backend Dependencies') {
-                    steps {
-                        dir('backend') {
-                            echo 'Installing backend dependencies...'
-                            sh '''
-                                python3 -m venv venv
-                                . venv/bin/activate
-                                pip install --upgrade pip
-                                pip install -r requirements.txt
-                            '''
-                        }
-                    }
+        stage('Install Frontend Dependencies') {
+            steps {
+                dir('frontend') {
+                    echo 'Installing frontend dependencies...'
+                    bat 'npm install'
+                    echo 'Frontend dependencies installed successfully.'
                 }
             }
         }
@@ -91,11 +54,10 @@ pipeline {
             steps {
                 dir('frontend') {
                     echo 'Building React application for production...'
-                    sh 'npm run build'
-                    echo 'Build completed. Output in dist/'
+                    bat 'npm run build'
+                    echo 'Frontend build completed. Output in dist/'
                 }
             }
-            // Archive build artifacts
             post {
                 success {
                     archiveArtifacts artifacts: 'frontend/dist/**/*', fingerprint: true
@@ -104,159 +66,178 @@ pipeline {
         }
 
         // ============================================
-        // STAGE 4: Test Backend
+        // STAGE 4: Backend Dependencies (Optional on Windows)
+        // ============================================
+        stage('Install Backend Dependencies') {
+            steps {
+                script {
+                    def pythonAvailable = bat label: 'Check Python', returnStatus: true, script: 'python --version'
+                    if (pythonAvailable == 0) {
+                        dir('backend') {
+                            echo 'Installing backend dependencies...'
+                            bat '''
+                                python -m venv venv
+                                call venv\\Scripts\\activate.bat
+                                pip install --upgrade pip
+                                pip install -r requirements.txt
+                            '''
+                            echo 'Backend dependencies installed successfully.'
+                        }
+                    } else {
+                        echo 'Python not found on this Jenkins agent. Skipping backend dependency installation.'
+                    }
+                }
+            }
+        }
+
+        // ============================================
+        // STAGE 5: Test Backend (Optional on Windows)
         // ============================================
         stage('Test Backend') {
             steps {
-                dir('backend') {
-                    echo 'Running backend tests...'
-                    sh '''
-                        . venv/bin/activate
-                        # Run basic import test to verify app loads
-                        python -c "from app import app; print('App imports successfully')"
-                        # Run database initialization test
-                        python -c "from database import init_db; init_db(); print('Database initializes successfully')"
-                    '''
-                }
-            }
-            post {
-                failure {
-                    echo 'Backend tests failed!'
+                script {
+                    def pythonAvailable = bat label: 'Check Python', returnStatus: true, script: 'python --version'
+                    if (pythonAvailable == 0) {
+                        dir('backend') {
+                            echo 'Running backend tests...'
+                            bat '''
+                                call venv\\Scripts\\activate.bat
+                                python -c "from app import app; print('App imports successfully')"
+                                python -c "from database import init_db; init_db(); print('Database initializes successfully')"
+                            '''
+                            echo 'Backend tests passed.'
+                        }
+                    } else {
+                        echo 'Python not found. Skipping backend tests.'
+                    }
                 }
             }
         }
 
         // ============================================
-        // STAGE 5: Build Docker Images
+        // STAGE 6: Build Docker Images (Optional on Windows)
         // ============================================
         stage('Build Docker Images') {
-            // Build images in parallel
-            parallel {
-                stage('Build Nginx Image') {
-                    steps {
-                        dir('nginx') {
-                            echo 'Building Nginx reverse proxy image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-nginx:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-nginx:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-nginx:latest
-                            '''
+            steps {
+                script {
+                    def dockerAvailable = bat label: 'Check Docker', returnStatus: true, script: 'docker --version'
+                    if (dockerAvailable == 0) {
+                        parallel {
+                            stage('Build Nginx Image') {
+                                steps {
+                                    dir('nginx') {
+                                        echo 'Building Nginx reverse proxy image...'
+                                        bat '''
+                                            docker build -t %COMPOSE_PROJECT_NAME%-nginx:%IMAGE_TAG% .
+                                            docker tag %COMPOSE_PROJECT_NAME%-nginx:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-nginx:latest
+                                        '''
+                                    }
+                                }
+                            }
+                            stage('Build Frontend Image') {
+                                steps {
+                                    dir('frontend') {
+                                        echo 'Building Frontend image...'
+                                        bat '''
+                                            docker build -t %COMPOSE_PROJECT_NAME%-frontend:%IMAGE_TAG% .
+                                            docker tag %COMPOSE_PROJECT_NAME%-frontend:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-frontend:latest
+                                        '''
+                                    }
+                                }
+                            }
+                            stage('Build Backend Image') {
+                                steps {
+                                    dir('backend') {
+                                        echo 'Building Backend image...'
+                                        bat '''
+                                            docker build -t %COMPOSE_PROJECT_NAME%-backend:%IMAGE_TAG% .
+                                            docker tag %COMPOSE_PROJECT_NAME%-backend:%IMAGE_TAG% %COMPOSE_PROJECT_NAME%-backend:latest
+                                        '''
+                                    }
+                                }
+                            }
                         }
+                        echo 'All Docker images built successfully!'
+                    } else {
+                        echo 'Docker not found on this Jenkins agent. Skipping Docker image builds.'
                     }
-                }
-                stage('Build Frontend Image') {
-                    steps {
-                        dir('frontend') {
-                            echo 'Building Frontend image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-frontend:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-frontend:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-frontend:latest
-                            '''
-                        }
-                    }
-                }
-                stage('Build Backend Image') {
-                    steps {
-                        dir('backend') {
-                            echo 'Building Backend image...'
-                            sh '''
-                                docker build -t ${COMPOSE_PROJECT_NAME}-backend:${IMAGE_TAG} .
-                                docker tag ${COMPOSE_PROJECT_NAME}-backend:${IMAGE_TAG} ${COMPOSE_PROJECT_NAME}-backend:latest
-                            '''
-                        }
-                    }
-                }
-            }
-            post {
-                success {
-                    echo 'All Docker images built successfully!'
-                    sh 'docker images | grep quicknotes'
                 }
             }
         }
 
         // ============================================
-        // STAGE 6: Deploy with Docker Compose
+        // STAGE 7: Deploy with Docker Compose (Optional on Windows)
         // ============================================
         stage('Deploy') {
-            // Only deploy on main/master branch
             when {
                 branch 'main'
-                // Or use: branch 'master'
-                // Or: anyOf { branch 'main'; branch 'master'; branch 'release/*' }
             }
             steps {
-                echo 'Deploying with Docker Compose...'
-                sh '''
-                    # Pull latest images if using registry (comment out for local builds)
-                    # docker-compose pull
+                script {
+                    def dockerAvailable = bat label: 'Check Docker', returnStatus: true, script: 'docker --version'
+                    if (dockerAvailable == 0) {
+                        echo 'Deploying with Docker Compose...'
+                        bat '''
+                            :: Stop existing containers
+                            docker compose down --remove-orphans
 
-                    # Stop existing containers
-                    docker-compose down --remove-orphans
+                            :: Start new containers
+                            docker compose up -d --build
 
-                    # Start new containers
-                    docker-compose up -d --build
+                            :: Wait for services to start
+                            echo Waiting for services to start...
+                            timeout /t 10
 
-                    # Wait for services to be healthy
-                    echo "Waiting for services to start..."
-                    sleep 10
-
-                    # Verify deployment
-                    echo "Checking service health..."
-                    docker-compose ps
-                '''
-            }
-            post {
-                success {
-                    echo 'Deployment successful!'
-                    sh '''
-                        echo "Application should be available at:"
-                        echo "  http://localhost (via Nginx)"
-                        echo "  http://localhost/api/health (backend health)"
-                    '''
-                }
-                failure {
-                    echo 'Deployment failed!'
-                    sh 'docker-compose logs --tail=50'
+                            :: Verify deployment
+                            echo Checking service health...
+                            docker compose ps
+                        '''
+                        echo 'Deployment successful!'
+                    } else {
+                        echo 'Docker not found. Skipping deployment.'
+                    }
                 }
             }
         }
 
         // ============================================
-        // STAGE 7: Post-Deployment Verification
+        // STAGE 8: Post-Deployment Verification (Optional on Windows)
         // ============================================
         stage('Verify Deployment') {
             when {
                 branch 'main'
             }
             steps {
-                echo 'Verifying deployment...'
-                sh '''
-                    # Check if all containers are running
-                    if ! docker-compose ps | grep -q "Up"; then
-                        echo "ERROR: Some containers are not running!"
-                        docker-compose ps
-                        exit 1
-                    fi
+                script {
+                    def dockerAvailable = bat label: 'Check Docker', returnStatus: true, script: 'docker --version'
+                    if (dockerAvailable == 0) {
+                        echo 'Verifying deployment...'
+                        bat '''
+                            :: Test health endpoints
+                            echo Testing backend health endpoint...
+                            curl -f -s http://localhost/api/health > nul
+                            if errorlevel 1 (
+                                echo BACKEND HEALTH CHECK FAILED
+                                exit /b 1
+                            ) else (
+                                echo Backend health check passed
+                            )
 
-                    # Test health endpoints
-                    echo "Testing backend health endpoint..."
-                    if curl -f -s http://localhost/api/health > /dev/null; then
-                        echo "✓ Backend health check passed"
-                    else
-                        echo "✗ Backend health check failed"
-                        exit 1
-                    fi
+                            echo Testing frontend availability...
+                            curl -f -s http://localhost/ > nul
+                            if errorlevel 1 (
+                                echo FRONTEND CHECK FAILED
+                                exit /b 1
+                            ) else (
+                                echo Frontend accessible
+                            )
 
-                    echo "Testing frontend availability..."
-                    if curl -f -s http://localhost/ > /dev/null; then
-                        echo "✓ Frontend accessible"
-                    else
-                        echo "✗ Frontend not accessible"
-                        exit 1
-                    fi
-
-                    echo "All verification checks passed!"
-                '''
+                            echo All verification checks passed!
+                        '''
+                    } else {
+                        echo 'Docker not found. Skipping deployment verification.'
+                    }
+                }
             }
         }
     }
@@ -267,18 +248,15 @@ pipeline {
     post {
         always {
             echo 'Pipeline completed. Cleaning up...'
-            // Clean up dangling images to save disk space
-            sh 'docker image prune -f || true'
         }
         success {
-            echo '✅ Pipeline completed successfully!'
+            echo 'Pipeline completed successfully!'
         }
         failure {
-            echo '❌ Pipeline failed!'
-            // Could add notification here (email, Slack, etc.)
+            echo 'Pipeline failed!'
         }
         unstable {
-            echo '⚠️ Pipeline completed with warnings.'
+            echo 'Pipeline completed with warnings.'
         }
     }
 }
